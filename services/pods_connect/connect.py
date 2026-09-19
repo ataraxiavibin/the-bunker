@@ -1,89 +1,85 @@
 # connect.py
-#
-# connects to airpods
 
 import os
 import sys
 import json
 import asyncio
-import subprocess
-from shared.transmitter import send_to_bunker
 from shared.parser import get_args
+from dbus_next.aio.message_bus import MessageBus
+from dbus_next.constants import BusType
 
 SERVICE_NAME = "pods_connect"
 MAC = "34:0E:22:C3:31:79"
 BT_TIMEOUT = 10
 
-async def bt(*args) -> str:
+async def get_device_interface(bus: MessageBus):
+    mac_dbus = MAC.replace(":", "_")
+    device_path = f"/org/bluez/hci0/dev_{mac_dbus}"
+
+    introspection = await bus.introspect("org.bluez", device_path)
+    obj = bus.get_proxy_object("org.bluez", device_path, introspection)
+    return obj.get_interface("org.bluez.Device1")
+
+async def connect(device) -> tuple[bool, str]:
     try:
-        proc = await asyncio.create_subprocess_exec(
-            'bluetoothctl', *args,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE
-        )
-
-        stdout_bytes, _ = await asyncio.wait_for(
-            proc.communicate(),
-            timeout=BT_TIMEOUT
-        )
-
-        return stdout_bytes.decode("utf-8", errors="replace")
-
+        await asyncio.wait_for(device.call_connect(), timeout=BT_TIMEOUT)
+        return True, "connected successfully."
     except asyncio.TimeoutError:
-        if proc:
-            try:
-                proc.kill()
-                await proc.wait()
-            except ProcessLookupError:
-                pass
-            return "Process timed out." # return a string so no TypeError
+        return False, "error: connection timed out."
     except Exception as e:
-        return f"Unexpected error: {e}" # same here
+        return False, f"error: {getattr(e, 'text', str(e))}"
 
+async def disconnect(device) -> tuple[bool, str]:
+    try:
+        await asyncio.wait_for(device.call_disconnect(), timeout=BT_TIMEOUT)
+        return True, "disconnected."
+    except asyncio.TimeoutError:
+        return False, "error: connection timed out."
+    except Exception as e:
+        return False, f"error: {e}"
 
-# async def log_and_send(status: str, msg: str, print_json: bool) -> None:
-#     if print_json:
-#         print(json.dumps({
-#             "status": status,
-#             "payload": {
-#                 "message": msg
-#             }
-#         }))
-#     else:
-#         print(f"LOG: {msg}")
-#         await send_to_bunker(SERVICE_NAME, status, {"message": msg})
+async def reconnect(device) -> tuple[bool, str]:
+    # 1. disconnecting
+    try:
+        await asyncio.wait_for(device.call_disconnect(), timeout=BT_TIMEOUT)
+        await asyncio.sleep(1)
+    except Exception:
+        # ignoring the errors, in case the pods are already disconnected or something.
+        pass
+    try:
+        # 2. connecting
+        await asyncio.wait_for(device.call_connect(), timeout=BT_TIMEOUT)
+        return True, "reconnected."
+    except asyncio.TimeoutError:
+        return False, "error: timed out while reconnecting."
+    except Exception as e:
+        return False, f"error while reconnecting: {e}"
 
-
-#TODO: refactor all of this to return the reason from bluetoothctl. honestly, almost everything here must be rewritten.
-async def connect() -> bool: return "Connection successful" in await bt("connect", MAC)
-async def disconnect() -> bool: return "Disconnection successful" in await bt("disconnect", MAC)
-async def reconnect() -> bool: await bt("disconnect", MAC); return await connect()
-async def check_connection() -> bool: return MAC in await bt("devices", "Connected")
-
-ACTIONS = {
-    "connect": (connect, "Connected.", "Failed to connect."),
-    "disconnect": (disconnect, "Disconnected.", "Failed to disconnect."),
-    "reconnect": (reconnect, "Reconnect.", "Failed to reconnect.")
-}
 
 async def main():
-    args = get_args(SERVICE_NAME, "bunker microservice to control bluetooth connection", list(ACTIONS))
+    args = get_args(SERVICE_NAME, "bunker microservice to control bluetooth connection", ["connect", "disconnect", "reconnect"])
 
-    action = args.action or ("disconnect" if await check_connection() else "connect")
+    action = args.action
 
-    print_json = args.json
+    bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
 
-    fn, ok_msg, err_msg = ACTIONS[action]
-    success = await fn()
+    try:
+        device = await get_device_interface(bus)
 
-    # await log_and_send("ok" if success else "error", ok_msg if success else err_msg, print_json)
+        match action:
+            case "connect":
+                success, msg = await connect(device)
+            case "disconnect":
+                success, msg = await disconnect(device)
+            case "reconnect":
+                success, msg = await reconnect(device)
+            case _:
+                sys.exit(-1)
+    finally:
+        bus.disconnect()
 
-    if not success:
-        print(json.dumps({"message": err_msg})) # since the code is written horribly, we don't have anything to send that contains any remote reason
-        sys.exit(1)
-
-    print(json.dumps({"message": ok_msg}))
-    sys.exit(0)
+    print(json.dumps({"message": msg}))
+    sys.exit(0 if success else 1)
 
 
 if __name__ == "__main__":

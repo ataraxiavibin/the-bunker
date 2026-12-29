@@ -29,13 +29,13 @@ from shared.logger import setup_logger, set_req_id
 
 logger = setup_logger("bot", log_file=None) # maybe there will be a log file for the bot, dunno
 
-NAME = "bot"
-
 load_dotenv()
 tokenbot = os.environ["BOT_API"]
 
 bot = Bot(token=tokenbot, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
-dp= Dispatcher()
+dp = Dispatcher()
+
+NAME = "bot"
 ERROR_KWS = ["unreachable", "connecterror", "no response", "timed out", "timeout", "did not register", "internal error"]
 
 async def render_call_error(sent_msg: types.Message, err_reason: str, latency: int) -> None:

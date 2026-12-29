@@ -7,6 +7,9 @@ import os
 import time
 import asyncio
 import json
+import uvicorn
+from fastapi import FastAPI, Header, HTTPException, Request, Depends
+from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 
 from aiogram import Bot, Dispatcher, types, F
@@ -17,7 +20,8 @@ from aiogram.exceptions import TelegramNetworkError
 
 from shared.connection import is_system_up
 from shared.transmitter import call_to_bunker, get_id
-from shared.models import Call, Intent, Target, ProcessedReplyError, ProcessedReplyOk, BunkerError
+from shared.models import Call, Intent, Target, ProcessedReplyError, ProcessedReplyOk, BunkerError, Message
+from shared.auth import verify_token
 from bot.tui import BunkerTUI
 
 from loguru import logger
@@ -166,8 +170,8 @@ async def cmd_clear(message: types.Message):
 async def main():
     for attempt in range(5):
         try:
-            logger.info("^_> trying to start bot...")
-            await dp.start_polling(bot)
+            logger.info("^_> trying to start the bot...")
+            await dp.start_polling(bot, handle_signals=False, close_bot_session=False)
             break
         except TelegramNetworkError as e:
             logger.error("network is not yet ready. waiting 3 sec..")
@@ -175,7 +179,37 @@ async def main():
     else:
         logger.critical("couldn't connect to telegram after 5 retries.")
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    polling_task = asyncio.create_task(main())
+    yield
+    polling_task.cancel()
+    try:
+        await polling_task
+    except asyncio.CancelledError:
+        pass
+    await bot.session.close()
+
+app = FastAPI(lifespan=lifespan)
+
+@app.get("/")
+async def root():
+    return {"status": "running"}
+
+@app.post("/send", dependencies=[Depends(verify_token)])
+async def send(data: Message):
+    chat_id = data.chat_id
+    status = data.status
+    msg_text = data.text
+    if status == "ok":
+        msg = await bot.send_message(chat_id=chat_id, text=BunkerTUI.success(text=msg_text))
+    if status == "error":
+        msg = await bot.send_message(chat_id=chat_id, text=BunkerTUI.error(reason=msg_text))
+    if status == "fatal":
+        msg = await bot.send_message(chat_id=chat_id, text=BunkerTUI.fatal(reason=msg_text))
+
+    return {"status": "sent", "msg": msg} # TODO: change that
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    uvicorn.run(app, host="0.0.0.0", port=5052)

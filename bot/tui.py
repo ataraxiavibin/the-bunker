@@ -27,7 +27,7 @@ class BunkerTUI:
         return cls.wrap("\n".join(lines))
 
     @classmethod
-    def error(cls, reason: str, nodes: dict[str, bool],  latency: int | None = None) -> str:
+    def error(cls, reason: str, nodes: dict[str, bool] | None = None,  latency: int | None = None) -> str:
         lines = [f"!_> {reason.lower()}"]
         if latency is not None:
             lines.append(f"~~ {latency} ms")

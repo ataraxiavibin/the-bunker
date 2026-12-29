@@ -36,6 +36,14 @@ tokenbot = os.environ["BOT_API"]
 
 bot = Bot(token=tokenbot, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp= Dispatcher()
+ERROR_KWS = ["unreachable", "connecterror", "no response", "timed out", "timeout", "did not register", "internal error"]
+
+async def render_call_error(sent_msg: types.Message, err_reason: str, latency: int) -> None:
+    diag_nodes = None
+    if any(keyword in err_reason.lower() for keyword in ERROR_KWS):
+        diag_nodes = await is_system_up()
+
+    await sent_msg.edit_text(BunkerTUI.error(err_reason, diag_nodes, latency))
 
 async def execute_bunker_call(target: Target) -> tuple[dict | None, str | None]:
     """
@@ -109,15 +117,15 @@ async def cmd_chapter(message: types.Message):
     latency = int((time.perf_counter() - start_time) * 1000)
 
     if err_reason:
-        diag_nodes = None
-        if any(keyword in err_reason.lower() for keyword in ["unreachable", "connecterror", "no response", "timed out", "timeout", "did not register", "internal error"]):
-            diag_nodes = await is_system_up()
-
-        await sent_msg.edit_text(BunkerTUI.error(err_reason, diag_nodes, latency))
+        await render_call_error(sent_msg, err_reason, latency)
         return
 
     chapter = payload.get("chapter", "unknown")
     msg_text = payload.get("message", "ok")
+
+    if chapter is None:
+        await render_call_error(sent_msg, "invalid payload from service: missing 'chapter'", latency)
+        return
 
     final_text = f"{msg_text}\n~~ current chapter: {chapter}"
     await sent_msg.edit_text(BunkerTUI.success(final_text, latency=latency))
@@ -140,12 +148,9 @@ async def cmd_pods(message: types.Message, command: CommandObject):
     payload, err_reason = await execute_bunker_call(target)
 
     latency = int((time.perf_counter() - start_time) * 1000)
-    if err_reason:
-        diag_nodes = None
-        if any(keyword in err_reason.lower() for keyword in ["unreachable", "connecterror", "no response", "timed out", "timeout", "did not register", "internal error"]):
-            diag_nodes = await is_system_up()
 
-        await sent_msg.edit_text(BunkerTUI.error(err_reason, diag_nodes, latency))
+    if err_reason:
+        await render_call_error(sent_msg, err_reason, latency)
         return
 
     msg_text = payload["message"]

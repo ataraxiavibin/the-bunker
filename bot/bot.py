@@ -113,14 +113,13 @@ async def cmd_chapter(message: types.Message):
 
     payload, err_reason = await execute_bunker_call(target)
 
-
     latency = int((time.perf_counter() - start_time) * 1000)
 
     if err_reason:
         await render_call_error(sent_msg, err_reason, latency)
         return
 
-    chapter = payload.get("chapter", "unknown")
+    chapter = payload.get("chapter")
     msg_text = payload.get("message", "ok")
 
     if chapter is None:
@@ -153,7 +152,8 @@ async def cmd_pods(message: types.Message, command: CommandObject):
         await render_call_error(sent_msg, err_reason, latency)
         return
 
-    msg_text = payload["message"]
+    msg_text = payload.get("message", "no message.")
+
     await sent_msg.edit_text(BunkerTUI.success(msg_text, latency))
 
 
